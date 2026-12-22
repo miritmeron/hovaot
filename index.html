@@ -1337,6 +1337,11 @@
           <input type="number" id="dItems" placeholder="0">
         </div>
       </div>
+      <div class="form-group" style="margin-bottom:12px;">
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:700;">
+          <input type="checkbox" id="dIncludeMeal" style="width:18px;height:18px;"> 🍽️ לכלול באש"ל (תעריף יומי אחד לעובד ליום)
+        </label>
+      </div>
       <div class="form-row">
         <div class="form-group">
           <label>👤 שם איש קשר</label>
@@ -3602,16 +3607,16 @@ function generateMealReport() {
   const monthNames = ['','ינואר','פברואר','מרץ','אפריל','מאי','יוני','יולי','אוגוסט','ספטמבר','אוקטובר','נובמבר','דצמבר'];
   const monthLabel = `${monthNames[parseInt(month)]} ${year}`;
 
-  // Only deliveries that are "done" AND have meal allowance defined
+  // Done deliveries marked "include in meal allowance" (old deliveries without the mark: included if they had a meal amount)
   const doneStatuses = appData.statuses.filter(s => s.name.includes('בוצע')).map(s => s.id);
   const deliveries = appData.deliveries.filter(d =>
     d.date && d.date.startsWith(prefix) &&
     doneStatuses.includes(d.statusId) &&
-    parseFloat(d.meal) > 0
+    ((d.includeMeal !== undefined) ? !!d.includeMeal : (parseFloat(d.meal) > 0))
   );
 
   if (!deliveries.length) {
-    document.getElementById('mealReportOutput').innerHTML = `<div class="empty-state"><div class="empty-icon">🍽️</div><p>אין הובלות שבוצעו עם אש"ל מוגדר בחודש זה</p></div>`;
+    document.getElementById('mealReportOutput').innerHTML = `<div class="empty-state"><div class="empty-icon">🍽️</div><p>אין הובלות שבוצעו וסומנו לאש"ל בחודש זה</p></div>`;
     return;
   }
 
@@ -3620,57 +3625,58 @@ function generateMealReport() {
     if (!userId) return;
     const user = appData.users.find(u => u.id === userId);
     if (!user) return;
-    if (!empMap[userId]) empMap[userId] = { user, rows: [] };
-    empMap[userId].rows.push({ delivery, role });
+    if (!empMap[userId]) empMap[userId] = { user, days: {} };
+    const day = delivery.date.substring(0,10);
+    if (!empMap[userId].days[day]) empMap[userId].days[day] = [];
+    empMap[userId].days[day].push({ delivery, role });
   };
   deliveries.forEach(d => {
     addEntry(d.driverId, d, 'מוביל');
     if (d.helperId) addEntry(d.helperId, d, 'עוזר');
   });
 
+  const th = 'padding:8px 12px;text-align:right;border-bottom:1px solid #eee;';
+  const td = 'padding:8px 12px;border-bottom:1px solid #f0f0f0;';
   let grandTotal = 0;
   let html = `<div id="mealPrintArea">
     <div style="text-align:center;margin-bottom:20px;">
       <div style="font-size:1.4rem;font-weight:900;color:#1a1a2e;">🍽️ בקשת דמי אש"ל – ${monthLabel}</div>
-      <div style="font-size:0.85rem;color:#888;margin-top:4px;">תעריף יומי: ${rate}₪ לעובד | הופק: ${new Date().toLocaleDateString('he-IL')}</div>
+      <div style="font-size:0.85rem;color:#888;margin-top:4px;">תעריף יומי אחד לעובד: ${rate}₪ (גם אם בוצעו כמה הובלות באותו יום) | הופק: ${new Date().toLocaleDateString('he-IL')}</div>
     </div>`;
 
   Object.values(empMap).forEach(emp => {
-    const total = emp.rows.length * rate;
+    const dayKeys = Object.keys(emp.days).sort();
+    const total = dayKeys.length * rate;
     grandTotal += total;
     html += `<div style="margin-bottom:24px;border:1px solid #e0e0e0;border-radius:12px;overflow:hidden;">
       <div style="background:linear-gradient(135deg,#1a1a2e,#0f3460);color:white;padding:12px 16px;display:flex;justify-content:space-between;align-items:center;">
         <div style="font-weight:800;font-size:1rem;">👤 ${emp.user.name} <span style="font-size:0.8rem;opacity:0.8;">(${getRoleLabel(emp.user.role)})</span></div>
-        <div>${emp.rows.length} ימי עבודה | <strong>${total}₪</strong></div>
+        <div>${dayKeys.length} ימי עבודה | <strong>${total}₪</strong></div>
       </div>
       <table style="width:100%;border-collapse:collapse;font-size:0.82rem;">
         <thead><tr style="background:#f8f9fa;">
-          <th style="padding:8px 12px;text-align:right;border-bottom:1px solid #eee;">#הזמנה</th>
-          <th style="padding:8px 12px;text-align:right;border-bottom:1px solid #eee;">תאריך</th>
-          <th style="padding:8px 12px;text-align:right;border-bottom:1px solid #eee;">לקוח</th>
-          <th style="padding:8px 12px;text-align:right;border-bottom:1px solid #eee;">סוג עבודה</th>
-          <th style="padding:8px 12px;text-align:right;border-bottom:1px solid #eee;">אזור</th>
-          <th style="padding:8px 12px;text-align:right;border-bottom:1px solid #eee;">סטטוס</th>
-          <th style="padding:8px 12px;text-align:right;border-bottom:1px solid #eee;">תפקיד</th>
-          <th style="padding:8px 12px;text-align:right;border-bottom:1px solid #eee;">אש"ל</th>
+          <th style="${th}">תאריך</th>
+          <th style="${th}">הובלות באותו יום</th>
+          <th style="${th}">תפקיד</th>
+          <th style="${th}">אש"ל ליום</th>
         </tr></thead>
-        <tbody>${emp.rows.map((r,i) => {
-          const wt = appData.workTypes.find(w => w.id === r.delivery.workTypeId);
-          const st = appData.statuses.find(s => s.id === r.delivery.statusId);
-          const geo = (appData.geoZones||[]).find(z => z.id === r.delivery.geoZoneId);
+        <tbody>${dayKeys.map((day,i) => {
+          const rows = emp.days[day];
+          const [yy,mm,dd] = day.split('-');
+          const roles = [...new Set(rows.map(r => r.role))].join(' / ');
+          const list = rows.map(r => {
+            const wt = appData.workTypes.find(w => w.id === r.delivery.workTypeId);
+            return `<div style="margin-bottom:2px;"><strong style="color:#0f3460;">${r.delivery.orderNum||'–'}</strong> · ${r.delivery.client||'–'}${wt?' · '+wt.name:''}</div>`;
+          }).join('');
           return `<tr style="background:${i%2===0?'white':'#fafafa'};">
-            <td style="padding:8px 12px;border-bottom:1px solid #f0f0f0;font-weight:700;color:#0f3460;">${r.delivery.orderNum||'–'}</td>
-            <td style="padding:8px 12px;border-bottom:1px solid #f0f0f0;">${new Date(r.delivery.date).toLocaleDateString('he-IL')}</td>
-            <td style="padding:8px 12px;border-bottom:1px solid #f0f0f0;font-weight:600;">${r.delivery.client||'–'}</td>
-            <td style="padding:8px 12px;border-bottom:1px solid #f0f0f0;">${wt?wt.name:'–'}</td>
-            <td style="padding:8px 12px;border-bottom:1px solid #f0f0f0;">${geo?'🗺️ '+geo.name:'–'}</td>
-            <td style="padding:8px 12px;border-bottom:1px solid #f0f0f0;">${st?st.name:'–'}</td>
-            <td style="padding:8px 12px;border-bottom:1px solid #f0f0f0;">${r.role}</td>
-            <td style="padding:8px 12px;border-bottom:1px solid #f0f0f0;font-weight:700;color:#27ae60;">${rate}₪</td>
+            <td style="${td}white-space:nowrap;">${dd}/${mm}/${yy}</td>
+            <td style="${td}">${list}<div style="font-size:0.72rem;color:#888;">${rows.length > 1 ? rows.length + ' הובלות – אש"ל יומי אחד' : ''}</div></td>
+            <td style="${td}">${roles}</td>
+            <td style="${td}font-weight:700;color:#27ae60;">${rate}₪</td>
           </tr>`;
         }).join('')}</tbody>
         <tfoot><tr style="background:#f0f4ff;">
-          <td colspan="7" style="padding:10px 12px;font-weight:800;color:#1a1a2e;">סה"כ – ${emp.user.name}</td>
+          <td colspan="3" style="padding:10px 12px;font-weight:800;color:#1a1a2e;">סה"כ – ${emp.user.name} (${dayKeys.length} ימים)</td>
           <td style="padding:10px 12px;font-weight:900;color:#27ae60;font-size:1rem;">${total}₪</td>
         </tr></tfoot>
       </table>
@@ -4912,6 +4918,7 @@ function openEditModal(id) {
   document.getElementById('dHelper').value = d.helperId || '';
   document.getElementById('dPrice').value = d.price || '';
   document.getElementById('dMeal').value = d.meal || '';
+  { const cb=document.getElementById('dIncludeMeal'); if(cb) cb.checked = (d.includeMeal!==undefined) ? !!d.includeMeal : (parseFloat(d.meal)>0); }
   document.getElementById('dItems').value = d.items || '';
   document.getElementById('dNotes').value = d.notes || '';
   if (document.getElementById('dContactEmail')) document.getElementById('dContactEmail').value = d.contactEmail || '';
@@ -4983,6 +4990,7 @@ function clearForm() {
     const el = document.getElementById(id);
     if (el) el.value = '';
   });
+  { const cb=document.getElementById('dIncludeMeal'); if(cb) cb.checked=false; }
   const cityEl = document.getElementById('dCitySearch');
   if (cityEl) cityEl.value = '';
   const zoneEl = document.getElementById('dGeoZone');
@@ -5095,6 +5103,7 @@ function saveDelivery() {
     helperId: document.getElementById('dHelper').value,
     price: document.getElementById('dPrice').value,
     meal: document.getElementById('dMeal').value,
+    includeMeal: document.getElementById('dIncludeMeal') ? document.getElementById('dIncludeMeal').checked : false,
     items: document.getElementById('dItems').value,
     notes: document.getElementById('dNotes').value,
     contactEmail: document.getElementById('dContactEmail') ? document.getElementById('dContactEmail').value : '',
